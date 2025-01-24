@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react"
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity } from "react-native"
+import React, { useState, useEffect, useCallback } from "react"
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, Alert } from "react-native"
 import { useRoute, useNavigation } from "@react-navigation/native"
 import { generateLesson } from "../services/AIService"
 import { saveData, getData } from "../services/StorageService"
@@ -22,38 +22,48 @@ export default function LessonScreen() {
   const [score, setScore] = useState(0)
   const [quizCompleted, setQuizCompleted] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const navigation = useNavigation()
 
-  useEffect(() => {
-    async function fetchLesson() {
-      const cachedLesson = await getData(`lesson_${courseId}`)
-      const progress = await getLessonProgress(courseId, topic)
+  const fetchLesson = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    const cachedLesson = await getData(`lesson_${courseId}`)
+    const progress = await getLessonProgress(courseId, topic)
 
-      if (cachedLesson) {
-        setLessonContent(cachedLesson.content)
-        setQuestions(cachedLesson.questions)
-        if (progress) {
-          setQuizCompleted(progress.completed)
-          setScore(progress.score)
+    if (
+      cachedLesson &&
+      cachedLesson.content &&
+      Array.isArray(cachedLesson.questions) &&
+      cachedLesson.questions.length > 0
+    ) {
+      setLessonContent(cachedLesson.content)
+      setQuestions(cachedLesson.questions)
+      if (progress) {
+        setQuizCompleted(progress.completed)
+        setScore(progress.score)
+      }
+    } else {
+      try {
+        const generatedLesson = await generateLesson(topic, level)
+        if (generatedLesson.content.startsWith("Failed to generate lesson content")) {
+          throw new Error(generatedLesson.content)
         }
-        setLoading(false)
-      } else {
-        try {
-          const generatedLesson = await generateLesson(topic, level)
-          setLessonContent(generatedLesson.content)
-          setQuestions(generatedLesson.questions)
-          await saveData(`lesson_${courseId}`, generatedLesson)
-        } catch (error) {
-          console.error("Error generating lesson:", error)
-          setLessonContent("Failed to load lesson. Please try again later.")
-        } finally {
-          setLoading(false)
-        }
+        setLessonContent(generatedLesson.content)
+        setQuestions(generatedLesson.questions)
+        await saveData(`lesson_${courseId}`, generatedLesson)
+      } catch (error) {
+        console.error("Error generating lesson:", error)
+        setError(error.message)
+        Alert.alert("Error", "Failed to generate lesson. Please try again later.")
       }
     }
-
-    fetchLesson()
+    setLoading(false)
   }, [courseId, topic, level])
+
+  useEffect(() => {
+    fetchLesson()
+  }, [fetchLesson])
 
   const handleAnswerSelect = (answerIndex: number) => {
     setSelectedAnswer(answerIndex)
@@ -82,11 +92,37 @@ export default function LessonScreen() {
     navigation.goBack()
   }
 
+  const handleRetry = () => {
+    fetchLesson()
+  }
+
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
         <Text style={styles.loadingText}>Generating your personalized lesson...</Text>
+      </View>
+    )
+  }
+
+  if (error) {
+    return (
+      <View style={styles.errorContainer}>
+        <Text style={styles.errorText}>{error}</Text>
+        <TouchableOpacity style={styles.retryButton} onPress={handleRetry}>
+          <Text style={styles.retryButtonText}>Retry</Text>
+        </TouchableOpacity>
+      </View>
+    )
+  }
+
+  if (!lessonContent || questions.length === 0) {
+    return (
+      <View style={styles.errorContainer}>
+        <Text style={styles.errorText}>Failed to load lesson content.</Text>
+        <TouchableOpacity style={styles.retryButton} onPress={handleRetry}>
+          <Text style={styles.retryButtonText}>Retry</Text>
+        </TouchableOpacity>
       </View>
     )
   }
@@ -164,6 +200,29 @@ const styles = StyleSheet.create({
     marginTop: theme.spacing.medium,
     fontSize: theme.fontSizes.medium,
     color: theme.colors.text,
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: theme.colors.background,
+    padding: theme.spacing.large,
+  },
+  errorText: {
+    fontSize: theme.fontSizes.medium,
+    color: theme.colors.text,
+    marginBottom: theme.spacing.large,
+    textAlign: "center",
+  },
+  retryButton: {
+    backgroundColor: theme.colors.primary,
+    padding: theme.spacing.medium,
+    borderRadius: 5,
+  },
+  retryButtonText: {
+    color: theme.colors.background,
+    fontSize: theme.fontSizes.medium,
+    fontWeight: "bold",
   },
   quizContainer: {
     marginTop: theme.spacing.large,
