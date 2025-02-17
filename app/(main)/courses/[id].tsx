@@ -1,26 +1,23 @@
-import { View, ScrollView } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
+import { ScrollView } from 'react-native';
 import { useCourseData } from '../../../hooks/useCourseData';
-import { Card } from '../../../components/shared/Card';
-import { Button } from '../../../components/shared/Button';
+import { LessonCard } from '../../../components/lessons/LessonCard';
+import { CourseHeader } from '../../../components/courses/CourseHeader';
+import { LoadingScreen } from '../../../components/shared/LoadingScreen';
 
 export default function CourseScreen() {
   const { id } = useLocalSearchParams();
   const { data: course, isLoading } = useCourseData(id as string);
 
   if (isLoading) {
-    return <SkeletonLoader />;
+    return <LoadingScreen />;
   }
 
   return (
-    <ScrollView className="flex-1 bg-background p-4">
-      <Card className="mb-4">
-        <Text className="text-xl font-bold mb-2">{course.title}</Text>
-        <Text className="text-gray-600 mb-4">{course.description}</Text>
-        <ProgressIndicator progress={course.progress} />
-      </Card>
+    <ScrollView className="flex-1 bg-background">
+      <CourseHeader course={course} />
       
-      <View className="mt-4">
+      <View className="p-4">
         {course.lessons.map((lesson) => (
           <LessonCard
             key={lesson.id}
