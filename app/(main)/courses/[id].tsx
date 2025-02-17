@@ -1,7 +1,6 @@
+import { View, ScrollView } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { ScrollView } from 'react-native';
 import { useCourseData } from '../../../hooks/useCourseData';
-import { LessonCard } from '../../../components/lessons/LessonCard';
 import { CourseHeader } from '../../../components/courses/CourseHeader';
 import { LoadingScreen } from '../../../components/shared/LoadingScreen';
 
