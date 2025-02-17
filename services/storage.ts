@@ -1,24 +1,32 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { QueryClient } from '@tanstack/react-query';
 
-export const StorageService = {
-  async saveCourse(courseData: any) {
-    try {
-      await AsyncStorage.setItem(
-        `course_${courseData.id}`,
-        JSON.stringify(courseData)
-      );
-    } catch (error) {
-      console.error('Error saving course:', error);
-    }
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 1000 * 60 * 5, // 5 minutes
+      cacheTime: 1000 * 60 * 60 * 24, // 24 hours
+    },
   },
+});
 
-  async getCourse(courseId: string) {
+export class StorageService {
+  static async saveData(key: string, data: any) {
     try {
-      const courseData = await AsyncStorage.getItem(`course_${courseId}`);
-      return courseData ? JSON.parse(courseData) : null;
+      await AsyncStorage.setItem(key, JSON.stringify(data));
     } catch (error) {
-      console.error('Error retrieving course:', error);
-      return null;
+      console.error('Storage save error:', error);
+      throw error;
     }
   }
-};
+
+  static async getData(key: string) {
+    try {
+      const data = await AsyncStorage.getItem(key);
+      return data ? JSON.parse(data) : null;
+    } catch (error) {
+      console.error('Storage retrieval error:', error);
+      throw error;
+    }
+  }
+}
