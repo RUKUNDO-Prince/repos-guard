@@ -1,0 +1,62 @@
+name: Repo guard sweep
+
+# Protects private repositories from the force-push supply-chain worm by
+# sweeping every branch every 5 minutes with guard/repo-guard.mjs.
+# Runs here because Actions minutes are free and unlimited for public repos.
+#
+# Security notes for this PUBLIC repository:
+# - Only schedule and manual triggers: never pull_request, so outside code
+#   never runs with the secrets below.
+# - Repository list (GUARD_REPOS) and token (GUARD_TOKEN) are secrets.
+# - runner/sweep.mjs prints counts only; details go to private-repo issues.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write # keepalive commit only (GITHUB_TOKEN never touches the guarded repos)
+
+concurrency:
+  group: repo-guard-sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Authenticate git and gh for the guarded repositories
+        env:
+          GUARD_TOKEN: ${{ secrets.GUARD_TOKEN }}
+        run: |
+          if [ -z "$GUARD_TOKEN" ]; then echo "GUARD_TOKEN secret is not set"; exit 1; fi
+          echo "::add-mask::$GUARD_TOKEN"
+          git config --global url."https://x-access-token:${GUARD_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git config --global user.name "repo-guard[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Sweep all guarded repositories
+        env:
+          GUARD_REPOS: ${{ secrets.GUARD_REPOS }}
+          GH_TOKEN: ${{ secrets.GUARD_TOKEN }}
+        run: node runner/sweep.mjs
+
+      # GitHub disables scheduled workflows in public repos after 60 days
+      # without activity; an empty commit every ~45 days keeps this one alive.
+      - name: Keepalive
+        if: always()
+        run: |
+          git config --global --unset-all url."https://x-access-token:${{ secrets.GUARD_TOKEN }}@github.com/".insteadOf || true
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 45 * 86400 )) ]; then
+            git commit --allow-empty -m "chore: keepalive (scheduled workflows pause after 60 idle days)"
+            git push
+          fi
