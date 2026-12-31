@@ -1,0 +1,8 @@
+#!/bin/sh
+# Blocks commits that carry the supply-chain worm's payload.
+# Enable once per clone:  git config core.hooksPath .githooks
+if ! command -v node >/dev/null 2>&1; then
+  echo "[pre-commit] node not found - malware scan skipped (CI still runs it)."
+  exit 0
+fi
+exec node .github/guard/repo-guard.mjs --staged

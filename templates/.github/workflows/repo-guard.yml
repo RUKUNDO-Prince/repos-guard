@@ -1,0 +1,64 @@
+name: Repo guard
+
+# Detects build-malware injections and force-pushes, and automatically rolls
+# an infected branch back to its last clean commit. Opens an issue every
+# time (which emails repo watchers). See .github/guard/repo-guard.mjs.
+#
+# The sweep is the backstop for a push that also deletes or edits this
+# workflow on its own branch — it runs from the default branch's copy and
+# rescans every branch.
+
+on:
+  push:
+    branches: ['**']
+  schedule:
+    - cron: '17 */3 * * *' # every 3 hours (Actions minutes are limited on the free plan)
+  workflow_dispatch:
+
+permissions:
+  contents: write # roll an infected branch back
+  issues: write # report what happened
+
+concurrency:
+  group: repo-guard-${{ github.event_name == 'push' && github.ref || 'sweep' }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Run the guard as it exists on the default branch, not the pushed
+      # commit, so a malicious push can't neuter the check that inspects it.
+      # Never run npm/install/build here: the checked-out tree may be infected.
+      - name: Load guard from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # github.event.repository isn't present on scheduled runs.
+          DEFAULT_BRANCH=$(gh api "repos/${{ github.repository }}" --jq .default_branch)
+          echo "DEFAULT_BRANCH=$DEFAULT_BRANCH" >> "$GITHUB_ENV"
+          git fetch --quiet origin "+refs/heads/*:refs/remotes/origin/*"
+          if git cat-file -e "origin/$DEFAULT_BRANCH:.github/guard/repo-guard.mjs" 2>/dev/null; then
+            git show "origin/$DEFAULT_BRANCH:.github/guard/repo-guard.mjs" > "$RUNNER_TEMP/repo-guard.mjs"
+          else
+            cp .github/guard/repo-guard.mjs "$RUNNER_TEMP/repo-guard.mjs"
+          fi
+          git config user.name "repo-guard[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Scan and auto-remediate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          FORCED: ${{ github.event.forced }}
+          ACTOR: ${{ github.actor }}
+          REPO: ${{ github.repository }}
+        run: node "$RUNNER_TEMP/repo-guard.mjs"

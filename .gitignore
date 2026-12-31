@@ -1,3 +1,5 @@
 node_modules/
 .DS_Store
 .env*
+# Private deployment notes (which repositories are protected, incident history): never commit.
+*.local.md

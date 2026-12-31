@@ -26,3 +26,6 @@ Run once by hand: **Actions → Repo guard sweep → Run workflow**. Locally (de
 ## Limits
 - GitHub runs 5-minute schedules on a best-effort basis; runs may start late under load.
 - Detection and rollback happen *after* a push lands; nothing on GitHub's free plan can refuse a push to a private repository.
+
+## Developing
+The project context for contributors and coding agents is in [`context/`](context/README.md): overview and threat model, architecture and decisions, detection rules, remediation, operations, and status. Run the fixture tests with `node test/fixtures.mjs`. The files installed into each protected repository are in [`templates/`](templates/).
