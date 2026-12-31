@@ -5,7 +5,7 @@ Last updated: 31 December 2026. This file records what is **verified**, not what
 ## What exists (verified 2026-12-31)
 | Component | State |
 |---|---|
-| Guard v2.1 (`guard/repo-guard.mjs`) | Implemented here; **not yet released**: protected repositories still carry v2 |
+| Guard v2.1 (`guard/repo-guard.mjs`) | Implemented; identical copy on the default branch of every protected repository (2026-12-31) |
 | In-repo workflow and hook (`templates/`) | Installed; active where the organisation's Actions runs, disabled where billing is blocked (D13) |
 | Hosted sweep | Running since 2026-12-29, but 4.5 to 8 hours apart rather than every 5 minutes; first run checked every protected repository listed in `GUARD_REPOS` and every branch, all clean, no errors; full log contained counts only |
 | Fixture suite (`test/fixtures.mjs`) | 46 cases, all passing |
@@ -31,12 +31,11 @@ Last updated: 31 December 2026. This file records what is **verified**, not what
 | Some protected repositories still run an older "Malware scan" workflow | Duplicate scanning; fails where billing is blocked | Open — decide whether to retire |
 
 ## Roadmap (Proposed)
-1. **Release v2.1** to all protected repositories.
-2. **External trigger** for the hosted sweep.
-3. **Faster hosted detection:** organisation webhook → `repository_dispatch` to this repository, so the hosted check runs within seconds of a push instead of on the next cron tick.
-4. **Auto-discovery (D15):** sweep every repository the token can write to, with an exclude list, instead of a manual `GUARD_REPOS`.
-5. **Smarter sweep depth:** fetch with `--shallow-since` so older clean tips can be chosen without relying only on the push log.
-6. **New ecosystems:** deeper Python coverage (`pyproject` build hooks), `.npmrc`/`.yarnrc` registry swaps, `postinstall` payloads, Gradle/Maven build scripts with network calls, Git LFS pointer abuse.
+1. **External trigger** for the hosted sweep.
+2. **Faster hosted detection:** organisation webhook → `repository_dispatch` to this repository, so the hosted check runs within seconds of a push instead of on the next cron tick.
+3. **Auto-discovery (D15):** sweep every repository the token can write to, with an exclude list, instead of a manual `GUARD_REPOS`.
+4. **Smarter sweep depth:** fetch with `--shallow-since` so older clean tips can be chosen without relying only on the push log.
+5. **New ecosystems:** deeper Python coverage (`pyproject` build hooks), `.npmrc`/`.yarnrc` registry swaps, `postinstall` payloads, Gradle/Maven build scripts with network calls, Git LFS pointer abuse.
 
 ## Change log
 | Date | Change |

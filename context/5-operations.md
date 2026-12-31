@@ -53,5 +53,5 @@ Default workflow token permission of this repository is read-only; only the keep
 1. Change `guard/repo-guard.mjs`; add fixtures for the new attack **and** the nearest legitimate pattern; `node test/fixtures.mjs` must pass.
 2. Scan real clean clones read-only with `--all` using the old and the new guard; any new finding on clean code is a false positive to fix first (D06).
 3. Commit to this repository: the hosted sweep uses it from its next run.
-4. Copy the identical file to `.github/guard/repo-guard.mjs` on the default branch of every protected repository with an in-repo guard (list in `CONTEXT.local.md`). Pushing a guard edit to a default branch opens a `guard-changed` notice there, which is expected.
+4. Copy the identical file to `.github/guard/repo-guard.mjs` on the default branch of every protected repository with an in-repo guard (list in `CONTEXT.local.md`). If a push to that branch deploys, put `[skip ci]` in the commit message. Pushing a guard edit to a default branch opens a `guard-changed` notice there, which is expected.
 5. Update [6-status.md](6-status.md): tests run, change log.
