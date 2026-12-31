@@ -23,7 +23,7 @@ flowchart LR
 | Guard (`guard/repo-guard.mjs`) | Anywhere with Node, git and gh | Scans git content; in push and sweep modes rolls back and reports |
 | Pre-commit hook (`templates/.githooks/pre-commit`) | Developer machine | Refuses a commit that carries a payload |
 | In-repo workflow (`templates/.github/workflows/repo-guard.yml`) | Protected repository's Actions | Push scan within seconds, sweep every 3 hours |
-| Hosted runner (`runner/sweep.mjs` + `.github/workflows/sweep.yml`) | This public repository's Actions | Sweeps every protected repository with its own guard copy, on a best-effort 5-minute cron or an external trigger |
+| Hosted runner (`runner/sweep.mjs` + `.github/workflows/sweep.yml`) | This public repository's Actions | Sweeps every protected repository with its own guard copy, every 5 minutes through self-chaining runs (D16), cron as backstop |
 
 ## Data flow of one check
 1. Obtain the revisions: the pushed range (`BEFORE..AFTER`) in push mode, or every branch tip in sweep mode.
@@ -56,3 +56,4 @@ flowchart LR
 | D13 | Where an organisation's Actions billing is blocked, its in-repo workflow is disabled and the hosted sweep covers it | Decided (2026-12-31) |
 | D14 | A local always-on watcher (launchd) was rejected: protection must not depend on the owner's laptop | Decided (2026-12-29) |
 | D15 | Protected repositories are listed manually in `GUARD_REPOS` | Decided; auto-discovery Proposed ([6-status.md](6-status.md)) |
+| D16 | The hosted sweep keeps a 5-minute interval by self-chaining: each run loops sweeps for 55 minutes and dispatches the next run with `GITHUB_TOKEN`; no outside scheduler; cron only as a backstop | Decided (2026-12-31, owner direction) |

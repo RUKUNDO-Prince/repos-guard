@@ -9,7 +9,7 @@ The **repo guard** protects GitHub repositories against force-push supply-chain 
 |---|---|
 | `guard/repo-guard.mjs` | The guard: one dependency-free Node ESM file, canonical copy |
 | `runner/sweep.mjs` | Hosted runner: sweeps every repository listed in `GUARD_REPOS` |
-| `.github/workflows/sweep.yml` | Hosted sweep schedule (5-minute cron, best effort) and keepalive |
+| `.github/workflows/sweep.yml` | Hosted sweep: 5-minute sweeps in self-chaining runs, cron backstop, keepalive |
 | `templates/` | Files installed into each protected repository: in-repo workflow and pre-commit hook |
 | `test/fixtures.mjs` | Fixture suite: every attack style and every legitimate pattern that must stay clean |
 | `context/` | This context folder |

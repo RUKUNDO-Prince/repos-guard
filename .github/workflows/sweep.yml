@@ -1,10 +1,16 @@
 name: Repo guard sweep
 
 # Protects private repositories from the force-push supply-chain worm by
-# sweeping every branch with guard/repo-guard.mjs. The cron below asks for every
-# 5 minutes, but GitHub may start it hours late: an external scheduler calling
-# workflow_dispatch gives a dependable interval (context/5-operations.md).
+# sweeping every branch with guard/repo-guard.mjs every 5 minutes.
 # Runs here because Actions minutes are free and unlimited for public repos.
+#
+# Self-chaining (no outside scheduler): GitHub starts cron runs hours late, so
+# each run sweeps every 5 minutes for ~55 minutes and then starts the next run
+# with workflow_dispatch (which starts within seconds). It skips that when
+# another run is already queued, so there is only ever one chain. The cron is
+# only a backstop that restarts the chain if it ever breaks.
+# Stop the chain: set the repository variable SWEEP_CHAIN=off (or disable the
+# workflow). See context/5-operations.md.
 #
 # Security notes for this PUBLIC repository:
 # - Only schedule and manual triggers: never pull_request, so outside code
@@ -19,6 +25,7 @@ on:
 
 permissions:
   contents: write # keepalive commit only (GITHUB_TOKEN never touches the guarded repos)
+  actions: write # start the next run of this workflow (self-chaining)
 
 concurrency:
   group: repo-guard-sweep
@@ -27,7 +34,7 @@ concurrency:
 jobs:
   sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -45,11 +52,32 @@ jobs:
           git config --global user.name "repo-guard[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Sweep all guarded repositories
+      # One sweep every 5 minutes (measured start to start) for LOOP_MINUTES.
+      # A failed sweep does not stop the loop; the run ends red if any failed.
+      - name: Sweep all guarded repositories every 5 minutes
+        timeout-minutes: 62
         env:
           GUARD_REPOS: ${{ secrets.GUARD_REPOS }}
           GH_TOKEN: ${{ secrets.GUARD_TOKEN }}
-        run: node runner/sweep.mjs
+          LOOP_MINUTES: 55
+          INTERVAL_SECONDS: 300
+        run: |
+          end=$(( $(date +%s) + LOOP_MINUTES * 60 ))
+          failed=0
+          n=0
+          while :; do
+            start=$(date +%s)
+            n=$((n + 1))
+            echo "::group::Sweep $n at $(date -u +%H:%M:%SZ)"
+            node runner/sweep.mjs || failed=1
+            echo "::endgroup::"
+            next=$(( start + INTERVAL_SECONDS ))
+            [ "$next" -ge "$end" ] && break
+            wait=$(( next - $(date +%s) ))
+            [ "$wait" -gt 0 ] && sleep "$wait"
+          done
+          echo "$n sweeps in this run"
+          exit "$failed"
 
       # GitHub disables scheduled workflows in public repos after 60 days
       # without activity; an empty commit every ~45 days keeps this one alive.
@@ -62,3 +90,26 @@ jobs:
             git commit --allow-empty -m "chore: keepalive (scheduled workflows pause after 60 idle days)"
             git push
           fi
+
+      # Start the next run unless one is already queued or running (keeps a
+      # single chain even when the cron backstop or a manual run fires).
+      # workflow_dispatch is one of the events GITHUB_TOKEN may trigger.
+      - name: Start the next run (self-chaining)
+        if: always() && vars.SWEEP_CHAIN != 'off'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          others=$(gh run list -R "$GITHUB_REPOSITORY" --workflow sweep.yml --limit 20 --json databaseId,status \
+            --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID and (.status == \"queued\" or .status == \"in_progress\" or .status == \"waiting\" or .status == \"pending\" or .status == \"requested\"))] | length")
+          if [ "$others" -gt 0 ]; then
+            echo "Another sweep run is already queued or running; not starting a second chain."
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            if gh workflow run sweep.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"; then
+              echo "Next run started."
+              exit 0
+            fi
+            sleep $(( attempt * 20 ))
+          done
+          echo "::warning::Could not start the next run; the cron backstop will restart the chain."

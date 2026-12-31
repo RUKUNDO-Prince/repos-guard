@@ -24,7 +24,7 @@ Packed or whitespace-hidden code in build configs, extension-less payloads run f
 Run once by hand: **Actions → Repo guard sweep → Run workflow**. Locally (details printed): `GUARD_VERBOSE=1 GUARD_DRY_RUN=1 GUARD_REPOS='[...]' GH_TOKEN=... node runner/sweep.mjs`.
 
 ## Limits
-- The workflow asks for a run every 5 minutes, but GitHub schedules are best effort: runs 4.5 to 8 hours apart were measured in December 2026. For a dependable interval, start it from an external scheduler ([operations](context/5-operations.md#reliable-trigger)).
+- GitHub's own schedules are best effort (runs 4.5 to 8 hours apart were measured), so each run sweeps every 5 minutes for about an hour and then starts the next run itself; the schedule only restarts the chain if it breaks ([operations](context/5-operations.md#reliable-trigger-self-chaining-d16)).
 - Detection and rollback happen *after* a push lands; nothing on GitHub's free plan can refuse a push to a private repository.
 
 ## Developing

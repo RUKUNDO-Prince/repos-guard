@@ -7,7 +7,7 @@ Last updated: 31 December 2026. This file records what is **verified**, not what
 |---|---|
 | Guard v2.1 (`guard/repo-guard.mjs`) | Implemented; identical copy on the default branch of every protected repository (2026-12-31) |
 | In-repo workflow and hook (`templates/`) | Installed; active where the organisation's Actions runs, disabled where billing is blocked (D13) |
-| Hosted sweep | Running since 2026-12-29, but 4.5 to 8 hours apart rather than every 5 minutes; first run checked every protected repository listed in `GUARD_REPOS` and every branch, all clean, no errors; full log contained counts only |
+| Hosted sweep | Running since 2026-12-29; self-chaining every 5 minutes since 2026-12-31 (D16), before that 4.5 to 8 hours apart on GitHub's cron; first run checked every protected repository listed in `GUARD_REPOS` and every branch, all clean, no errors; full log contained counts only |
 | Fixture suite (`test/fixtures.mjs`) | 46 cases, all passing |
 
 ## Test results
@@ -27,7 +27,7 @@ Last updated: 31 December 2026. This file records what is **verified**, not what
 | Earlier commits of this public repository still contain project names in the guard's header | Readable in history | Open — removing them needs a history rewrite, the owner's decision |
 | A quick second push can replace a queued in-repo run (`concurrency` keeps one pending run per branch), so the replaced push is not scanned on its own | Left to the next sweep | Open |
 | Hosted runner fetches tips with `--depth=1` | Restore relies on GitHub's push log; a tip missing from the log falls back to a clean-tree commit | Accepted; see roadmap |
-| GitHub starts scheduled runs late: 4.5 to 8 hours apart was measured on 29-31 December 2026 | Repositories with blocked Actions are exposed for hours | Open — set up the external trigger ([5-operations.md](5-operations.md#reliable-trigger)) |
+| GitHub starts scheduled runs late: 4.5 to 8 hours apart was measured on 29-31 December 2026 | Repositories with blocked Actions were exposed for hours | Resolved 2026-12-31 by self-chaining (D16); cron kept as backstop |
 | Some protected repositories still run an older "Malware scan" workflow | Duplicate scanning; fails where billing is blocked | Open — decide whether to retire |
 
 ## Roadmap (Proposed)
@@ -40,6 +40,7 @@ Last updated: 31 December 2026. This file records what is **verified**, not what
 ## Change log
 | Date | Change |
 |---|---|
+| 2026-12-31 | Hosted sweep self-chains: 5-minute sweeps inside each run, next run dispatched with `GITHUB_TOKEN`, single-chain check, `SWEEP_CHAIN=off` stop switch (D16); outside scheduler no longer needed |
 | 2026-12-31 | v2.1: sweep no longer flags ordinary `node x.js && …` scripts; non-ASCII names, code over 2 MB, Python, Vue, Svelte and Astro scanned; unforced guard deletion rolled back; unresolved tips reported once; branch names encoded in the push-log query; neutral header; actions moved to v5 and pinned by SHA; sweep fallback documentation corrected |
 | 2026-12-31 | Context folder written; fixture suite recovered into `test/`, `.gitignore` cases moved to push mode (27/27); per-repo files added under `templates/`; in-repo workflow disabled where Actions billing is blocked (D13) |
 | 2026-12-30 | Two re-infection waves rolled back automatically within about a minute each |
