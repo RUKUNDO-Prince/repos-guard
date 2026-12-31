@@ -10,7 +10,7 @@ flowchart LR
   Worm[Infected machine] -->|force-push| GH
   GH -->|push event| WF[In-repo workflow<br/>guard push mode]
   GH -.->|every 3 h| WFS[In-repo workflow<br/>guard sweep mode]
-  Cron[Hosted sweep<br/>this repo, every 5 min] -->|shallow fetch| Mirror[Temp bare mirror]
+  Cron[Hosted sweep<br/>this repo, scheduled] -->|shallow fetch| Mirror[Temp bare mirror]
   Mirror --> Sweep[guard sweep mode]
   WF -->|force-with-lease| GH
   WFS -->|force-with-lease| GH
@@ -23,7 +23,7 @@ flowchart LR
 | Guard (`guard/repo-guard.mjs`) | Anywhere with Node, git and gh | Scans git content; in push and sweep modes rolls back and reports |
 | Pre-commit hook (`templates/.githooks/pre-commit`) | Developer machine | Refuses a commit that carries a payload |
 | In-repo workflow (`templates/.github/workflows/repo-guard.yml`) | Protected repository's Actions | Push scan within seconds, sweep every 3 hours |
-| Hosted runner (`runner/sweep.mjs` + `.github/workflows/sweep.yml`) | This public repository's Actions | Sweeps every protected repository every 5 minutes with its own guard copy |
+| Hosted runner (`runner/sweep.mjs` + `.github/workflows/sweep.yml`) | This public repository's Actions | Sweeps every protected repository with its own guard copy, on a best-effort 5-minute cron or an external trigger |
 
 ## Data flow of one check
 1. Obtain the revisions: the pushed range (`BEFORE..AFTER`) in push mode, or every branch tip in sweep mode.

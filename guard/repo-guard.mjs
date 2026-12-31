@@ -4,17 +4,15 @@
  * rolls an infected branch back to its last clean commit automatically.
  *
  * Why: a worm on contributors' machines rewrites the latest commit on a branch
- * (same author/message/timestamp) and force-pushes it. In the nihemart and
- * rms-solutions repos it hid in build configs and npm scripts. In RMS Move
- * (2026-10) it arrived as:
+ * (same author/message/timestamp) and force-pushes it. Seen so far:
+ *   - code hidden after whitespace in build configs, and hijacked npm scripts;
  *   - obfuscated JavaScript saved under a font name (public/fonts/*.woff2),
- *   - a hidden VS Code task that runs it with node whenever the folder is
- *     opened, plus the setting that lets such tasks run without a prompt,
- *   - a .gitignore that ignores itself and the worm's own push scripts.
- * In NIMIS (2026-12) it came back with `node init && …` in the dev/build/start
- * scripts (an extension-less payload file at the root), code hidden after
- * whitespace in eslint.config.mjs, a fake .ttf font run by a folder-open VS
- * Code task, and a .gitignore that stopped ignoring .env.
+ *     run by a hidden VS Code task whenever the folder is opened, plus the
+ *     setting that lets such tasks run without a prompt;
+ *   - `node init && …` in the dev/build/start scripts, running an
+ *     extension-less payload file at the root;
+ *   - a .gitignore that ignores itself and the worm's own push scripts, or
+ *     stops ignoring .env.
  *
  * v2 (2026-12) also catches newer published styles: base64/char-code `eval`
  * loaders, payloads hidden in invisible Unicode (variation selectors, tag and
@@ -76,6 +74,21 @@ const tryGit = (...args) => {
   }
 };
 const short = sha => (sha || '').slice(0, 7);
+/** Runs a git command that prints NUL-separated paths. With -z git never quotes
+ *  or escapes a name, so non-ASCII file names are matched and read like any other. */
+const gitZ = (...args) => {
+  const buf = execFileSync('git', args, { maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  const out = [];
+  for (let pos = 0; pos < buf.length; ) {
+    const end = buf.indexOf(0, pos);
+    const item = buf.subarray(pos, end === -1 ? buf.length : end);
+    pos += item.length + 1;
+    const text = item.toString('utf8');
+    // Not valid UTF-8: latin1 keeps distinct names distinct.
+    out.push(text.includes('\uFFFD') ? item.toString('latin1') : text);
+  }
+  return out;
+};
 const lines = s => (s ? s.split('\n').filter(Boolean) : []);
 
 // ── Detection rules ─────────────────────────────────────────────────────────
@@ -92,7 +105,8 @@ const AUTO_RUN = new RegExp(
 // Build/lint configs and root scripts: never legitimately packed, eval'd or networked.
 const SCRIPTISH = /(^|\/)[^/]*config\.(c|m)?[jt]s$|(^|\/)\.[\w-]*rc\.(c|m)?js$|^[^/]+\.(c|m)?js$/;
 const WORKFLOW = /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/;
-const CODE = /\.((c|m)?(j|t)sx?|dart|py|sh|ps1)$/i;
+const CODE = /\.((c|m)?(j|t)sx?|dart|pyw?|sh|ps1|vue|svelte|astro)$/i;
+const PYTHON = /\.pyw?$/i;
 const RULES = [
   {
     // Only in build configs / root-level scripts — where long lines are never
@@ -104,7 +118,8 @@ const RULES = [
   },
   {
     name: 'code hidden after 200+ whitespace characters',
-    test: line => /[ \t]{200,}\S/.test(line),
+    // The lookbehind keeps this linear on a line that is nothing but whitespace.
+    test: line => /(?<![ \t])[ \t]{200,}\S/.test(line),
   },
   {
     name: 'dense run of \\uXXXX escapes',
@@ -150,6 +165,7 @@ const RULES = [
   // ── v2 rules ──────────────────────────────────────────────────────────────
   {
     name: 'dense run of \\xXX escapes',
+    skipIn: PYTHON, // ordinary bytes literals (generated protobuf code, test data)
     re: new RegExp(j('(\\\\', 'x[0-9a-fA-F]{2}){20,}')),
   },
   {
@@ -157,6 +173,14 @@ const RULES = [
     signature: true,
     re: new RegExp(
       j('\\b(eval|Function)\\s*\\(\\s*(atob|Buffer\\.from|decodeURIComponent\\s*\\(\\s*escape|String\\.from', 'CharCode)\\s*\\(')
+    ),
+  },
+  {
+    name: 'exec/eval of decoded data in Python',
+    onlyIn: PYTHON,
+    signature: true,
+    re: new RegExp(
+      j('\\b(exec|eval)\\s*\\(\\s*(compile\\s*\\(\\s*)?(__import__\\s*\\(\\s*[\'"](base64|zlib|marshal|codecs)|(base64|zlib|marshal|codecs)\\.|bytes\\.from', 'hex)')
     ),
   },
   {
@@ -208,7 +232,15 @@ const RULES = [
   {
     name: 'code pushed below 150+ blank lines',
     onlyIn: CODE,
-    fileTest: text => /\n([ \t]*\r?\n){150,}[ \t]*\S/.test(text),
+    fileTest: text => {
+      let blank = 0;
+      for (const line of text.split('\n').slice(1)) {
+        if (/^[ \t\r]*$/.test(line)) blank++;
+        else if (blank >= 150) return true;
+        else blank = 0;
+      }
+      return false;
+    },
   },
   {
     name: 'download piped straight into a shell',
@@ -234,9 +266,13 @@ const RULES = [
 // Files the worm drops or uses to push itself. api.js only counts at the root.
 const PAYLOAD_FILE = /(^|\/)(branch_structure\.json|temp_auto_push\.bat|temp_interactive_push\.bat)$|^api\.js$/;
 const TEXT_EXT =
-  /\.((c|m)?(j|t)sx?|json|dart|html?|ya?ml|xml|sh|ps1|bat|cmd|gradle|kts|code-workspace)$/i;
+  /\.((c|m)?(j|t)sx?|json|dart|html?|ya?ml|xml|sh|ps1|bat|cmd|gradle|kts|code-workspace|pyw?|vue|svelte|astro)$/i;
 // Hook scripts have no extension but run on every commit.
 const TEXT_PATH = /(^|\/)\.(githooks|husky|devcontainer)\//;
+// Above this size plain data files are not scanned; code always is, so padding cannot hide it.
+const LARGE = 2_000_000;
+const DATA_EXT = /\.(json|ya?ml|xml)$/i;
+const looksText = data => !data.subarray(0, 4096).includes(0);
 // Extension-less files at the root are where the 2026-12 wave put its payload (`init`).
 const BARE_ROOT = /^[^/.]+$/;
 const BARE_ROOT_OK = /^(LICEN[CS]E|COPYING|NOTICE|AUTHORS|CHANGELOG|CHANGES|README|VERSION|Dockerfile|Containerfile|Makefile|Procfile|Caddyfile|Gemfile|Rakefile|Jenkinsfile|Vagrantfile|Brewfile|CODEOWNERS|OWNERS)$/i;
@@ -319,40 +355,80 @@ const isText = file =>
   !SKIP_PATH.test(file) &&
   !SKIP_FILE.test(file);
 
-/** Blob spec for `git cat-file`: `<rev>:<file>`, or `:<file>` for the index. */
-const spec = (rev, file) => `${rev ?? ''}:${file}`;
-const blob = (rev, file) => tryGit('show', spec(rev, file));
-
-/** Reads many blobs as Buffers in one `git cat-file --batch` call. */
-function readBlobs(rev, files) {
+/** Path -> blob SHA at a commit, or in the index when [rev] is null. */
+const trees = new Map();
+function tree(rev) {
+  if (trees.has(rev)) return trees.get(rev);
   const out = new Map();
-  if (!files.length) return out;
-  const buf = execFileSync('git', ['cat-file', '--batch'], {
-    input: files.map(f => spec(rev, f)).join('\n') + '\n',
-    maxBuffer: 1024 * 1024 * 1024,
-    stdio: ['pipe', 'pipe', 'ignore'],
-  });
-  let pos = 0;
-  for (const file of files) {
-    const nl = buf.indexOf(10, pos);
-    const header = buf.subarray(pos, nl).toString();
-    pos = nl + 1;
-    if (header.endsWith(' missing')) continue;
-    const [, type, sizeStr] = header.split(' ');
-    const size = Number(sizeStr);
-    if (type === 'blob' && size <= 2_000_000) {
-      out.set(file, buf.subarray(pos, pos + size));
+  for (const entry of rev ? gitZ('ls-tree', '-r', '-z', rev) : gitZ('ls-files', '-s', '-z')) {
+    const tab = entry.indexOf('\t');
+    const [mode, a, b] = entry.slice(0, tab).split(' '); // "mode type sha" or "mode sha stage"
+    if (mode !== '160000') out.set(entry.slice(tab + 1), rev ? b : a); // 160000 = submodule
+  }
+  if (trees.size >= 4) trees.delete(trees.keys().next().value);
+  trees.set(rev, out);
+  return out;
+}
+
+/**
+ * Reads many blobs as { data, size } through `git cat-file --batch`, by SHA so
+ * file names never matter. [headOnly] files keep only their first bytes. A blob
+ * that cannot be read throws: an unread file must never count as clean.
+ */
+function readBlobs(rev, files, headOnly = () => false) {
+  const out = new Map();
+  const shas = tree(rev);
+  const wanted = files.filter(f => shas.has(f));
+  if (!wanted.length) return out;
+  const catFile = (mode, names) =>
+    execFileSync('git', ['cat-file', mode], {
+      input: names.map(f => shas.get(f)).join('\n') + '\n',
+      maxBuffer: 1024 * 1024 * 1024,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+  const sizes = catFile('--batch-check', wanted).toString().trim().split('\n').map(l => Number(l.split(' ')[2]));
+  // Several smaller calls, so a repository with many big files fits in memory.
+  for (let i = 0; i < wanted.length; ) {
+    const from = i;
+    let total = 0;
+    do total += sizes[i++];
+    while (i < wanted.length && total + sizes[i] <= 128 * 1024 * 1024);
+    const batch = wanted.slice(from, i);
+    const buf = catFile('--batch', batch);
+    let pos = 0;
+    for (const file of batch) {
+      const nl = buf.indexOf(10, pos);
+      const [, type, sizeStr] = buf.subarray(pos, nl).toString().split(' ');
+      if (type !== 'blob') throw new Error('a blob could not be read from git');
+      const size = Number(sizeStr);
+      const data = buf.subarray(nl + 1, nl + 1 + size);
+      out.set(file, { data: headOnly(file) ? Buffer.from(data.subarray(0, 4096)) : data, size });
+      pos = nl + 1 + size + 1; // content + trailing newline
     }
-    pos += size + 1; // content + trailing newline
   }
   return out;
 }
+const blob = (rev, file) => readBlobs(rev, [file]).get(file)?.data.toString('utf8') ?? null;
 const exists = rev => !!rev && tryGit('cat-file', '-e', `${rev}^{commit}`) !== null;
-const allFiles = rev => lines(git('ls-tree', '-r', '--name-only', rev));
+const allFiles = rev => [...tree(rev).keys()];
 const changedFiles = (from, to) =>
-  lines(git('diff', '--name-only', '--no-renames', from, to));
+  gitZ('diff', '--name-only', '--no-renames', '-z', from, to);
+/** Guard files that differ between two commits, as [status, file] pairs. */
+function guardChangesIn(from, to) {
+  const parts = gitZ('diff', '--name-status', '--no-renames', '-z', from, to);
+  const out = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    if (GUARD_FILES.test(parts[i + 1])) out.push([parts[i], parts[i + 1]]);
+  }
+  return out;
+}
 
-function packageJsonFindings(text, baseText) {
+/**
+ * [hasBase] is false when there is no earlier revision to compare with (sweep).
+ * "Now runs X first" is then unknowable, and `node scripts/gen.js && next build`
+ * is a normal script: X itself is still scanned with the strict config rules.
+ */
+function packageJsonFindings(text, baseText, hasBase) {
   let pkg;
   let base = null;
   try {
@@ -378,7 +454,7 @@ function packageJsonFindings(text, baseText) {
     if (NODE_EVAL.test(value)) {
       out.push({ rule: `"${key}" script runs decoded/eval'd inline code with node -e` });
     }
-    if (HOOK_SCRIPTS.includes(key)) {
+    if (hasBase && HOOK_SCRIPTS.includes(key)) {
       const first = NODE_FIRST.exec(value);
       const was = before ? NODE_FIRST.exec(before) : null;
       if (first && !NODE_PREFIX.test(value) && !(was && was[1] === first[1])) {
@@ -396,7 +472,7 @@ function packageJsonFindings(text, baseText) {
       }
     }
   }
-  for (const key of HOOK_SCRIPTS) {
+  for (const key of hasBase ? HOOK_SCRIPTS : []) {
     const value = pkg.scripts?.[key];
     const m = typeof value === 'string' ? NODE_PREFIX.exec(value) : null;
     if (!m) continue;
@@ -445,10 +521,10 @@ function scanFiles(rev, files, baseRev) {
   // their name or location (a payload may be named *.min.js or sit in dist/).
   const relaxed = new Set(files.filter(isBareRoot));
   const pkgFiles = rev
-    ? lines(tryGit('ls-tree', '-r', '--name-only', rev) ?? '').filter(f => /(^|\/)package\.json$/.test(f) && !SKIP_PATH.test(f))
+    ? allFiles(rev).filter(f => /(^|\/)package\.json$/.test(f) && !SKIP_PATH.test(f))
     : files.filter(f => /(^|\/)package\.json$/.test(f));
   const pkgTexts = readBlobs(rev, pkgFiles);
-  for (const [pkgFile, buf] of pkgTexts) {
+  for (const [pkgFile, { data: buf }] of pkgTexts) {
     const changedPkg = fileSet.has(pkgFile);
     for (const target of nodeTargets(pkgFile, buf.toString('utf8'))) {
       if (changedPkg || fileSet.has(target)) relaxed.add(target);
@@ -460,11 +536,11 @@ function scanFiles(rev, files, baseRev) {
       ...relaxed,
     ]),
   ];
-  const contents = readBlobs(rev, wanted);
+  const contents = readBlobs(rev, wanted, f => !relaxed.has(f) && !!magicFor(f));
   const baseContents = baseRev ? readBlobs(baseRev, wanted.filter(f => SOURCE.test(f) && !NOT_SOURCE.test(f))) : new Map();
   for (const file of wanted) {
-    const data = contents.get(file);
-    if (data === undefined) continue;
+    if (!contents.has(file)) continue;
+    const { data, size } = contents.get(file);
     const name = file.split('/').pop();
     const isRelaxed = relaxed.has(file);
 
@@ -485,10 +561,16 @@ function scanFiles(rev, files, baseRev) {
     }
     const magic = isRelaxed ? null : magicFor(file);
     if (magic) {
-      if (data.length && !magic.ok(data)) {
+      // Big media files have too many legitimate variants: there, only text is a disguise.
+      if (data.length && !magic.ok(data) && (size <= LARGE || looksText(data))) {
         findings.push({ file, rule: 'not the file type its extension claims (disguised payload)' });
       }
       continue;
+    }
+
+    if (size > LARGE) {
+      if (DATA_EXT.test(file) && !AUTO_RUN.test(file) && !WORKFLOW.test(file) && !isRelaxed) continue;
+      if (isBareRoot(file) && !looksText(data)) continue; // a compiled program, not a script
     }
 
     const text = data.toString('utf8');
@@ -519,7 +601,7 @@ function scanFiles(rev, files, baseRev) {
     }
     if (name === 'package.json') {
       const base = baseRev ? blob(baseRev, file) : null;
-      for (const f of packageJsonFindings(text, base)) findings.push({ file, ...f });
+      for (const f of packageJsonFindings(text, base, !!baseRev)) findings.push({ file, ...f });
     }
     for (const rule of RULES) {
       if (rule.signature && SIGNATURE_DOC.test(file)) continue;
@@ -536,7 +618,7 @@ function scanFiles(rev, files, baseRev) {
     const before = baseContents.get(file);
     if (before && !SCRIPTISH.test(file) && !isRelaxed) {
       const now = maxLine(text);
-      if (now > 3000 && maxLine(before.toString('utf8')) <= 3000) {
+      if (now > 3000 && maxLine(before.data.toString('utf8')) <= 3000) {
         findings.push({ file, rule: `existing source file gained a ${now}-character line (packed code appended)` });
       }
     }
@@ -546,13 +628,19 @@ function scanFiles(rev, files, baseRev) {
 
 const isClean = (rev, files) => scanFiles(rev, files ?? allFiles(rev), null).length === 0;
 
-/** Oldest commit in (from, to] whose own changes introduce a finding. */
-function firstInfectedCommit(from, to) {
+/**
+ * Oldest commit in (from, to] whose own changes introduce a finding, or delete
+ * one of the [deletedGuards] files.
+ */
+function firstInfectedCommit(from, to, deletedGuards = []) {
   const range = from ? `${from}..${to}` : to;
   for (const commit of lines(git('rev-list', '--reverse', '--topo-order', range))) {
     const parent = tryGit('rev-parse', `${commit}^`);
     const files = parent ? changedFiles(parent, commit) : allFiles(commit);
-    if (scanFiles(commit, files, parent).length) return { commit, parent };
+    const deletes =
+      parent && deletedGuards.length > 0 &&
+      guardChangesIn(parent, commit).some(([s, f]) => s === 'D' && deletedGuards.includes(f));
+    if (deletes || scanFiles(commit, files, parent).length) return { commit, parent };
   }
   return null;
 }
@@ -596,8 +684,10 @@ function restore(branch, target, currentTip, reason) {
  * (e.g. every branch a worm wave hit from one account) go into a single open
  * incident issue as comments, so watchers get one e-mail thread instead of one
  * new issue per branch. Close the issue once handled; the next event opens a new one.
+ * If one earlier entry of that issue contains every string in [sameAs], the event
+ * is already reported and nothing is added.
  */
-function openIssue(title, body, group) {
+function openIssue(title, body, group, sameAs = null) {
   const tag = group ? ` [${group}]` : '';
   if (DRY) {
     console.log(`(dry run) would report${group ? ` in incident ${group}` : ''}: ${title}`);
@@ -614,6 +704,13 @@ function openIssue(title, body, group) {
       const open = JSON.parse(gh(['issue', 'list', '--state', 'open', '--label', 'repo-guard', '--limit', '100', '--json', 'number,title']));
       const hit = open.find(i => i.title.endsWith(tag));
       if (hit) {
+        if (sameAs) {
+          const seen = JSON.parse(gh(['issue', 'view', String(hit.number), '--json', 'body,comments']));
+          if ([seen.body, ...seen.comments.map(c => c.body)].some(t => sameAs.every(s => t.includes(s)))) {
+            console.log(`already reported in #${hit.number}`);
+            return;
+          }
+        }
         gh(['issue', 'comment', String(hit.number), '--body', `### ${title}\n\n${body}`]);
         return;
       }
@@ -632,9 +729,11 @@ function openIssue(title, body, group) {
   }
 }
 
+// File names are attacker-controlled: keep them on one line and inside the code span.
+const printable = s => s.replace(/[\u0000-\u001f\u007f`]/g, '?');
 const findingsTable = findings =>
   findings
-    .map(f => `- \`${f.file}\`${f.line ? ` (line ${f.line})` : ''}: ${f.rule}`)
+    .map(f => `- \`${printable(f.file)}\`${f.line ? ` (line ${f.line})` : ''}: ${f.rule}`)
     .join('\n');
 
 function report({ branch, actor, infectedTip, target, dropped, findings, outcome, forced }) {
@@ -658,7 +757,9 @@ function report({ branch, actor, infectedTip, target, dropped, findings, outcome
   openIssue(
     `🚨 Malware ${failed ? 'detected (NOT removed)' : 'auto-removed'} on ${branch} — pushed by ${actor}`,
     body,
-    `${failed ? 'malware-not-removed' : 'malware'}:${actor}`
+    `${failed ? 'malware-not-removed' : 'malware'}:${actor}`,
+    // The sweep meets an unresolved infection on every run: report each tip once.
+    failed ? [`**Branch:** \`${branch}\``, `**Infected tip:** ${infectedTip}`] : null
   );
 }
 
@@ -666,7 +767,7 @@ function report({ branch, actor, infectedTip, target, dropped, findings, outcome
 function localMode(mode, rev = 'HEAD') {
   const staged = mode === '--staged';
   const files = staged
-    ? lines(git('diff', '--cached', '--name-only', '--diff-filter=ACMR'))
+    ? gitZ('diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z')
     : allFiles(rev);
   const findings = scanFiles(staged ? null : rev, files, tryGit('rev-parse', '--verify', '-q', 'HEAD'));
 
@@ -696,11 +797,11 @@ function pushMode() {
   const scanBase = base ?? tryGit('merge-base', AFTER, `origin/${DEFAULT_BRANCH}`);
   const changed = scanBase ? changedFiles(scanBase, AFTER) : allFiles(AFTER);
   const findings = scanFiles(AFTER, changed, scanBase);
-  const status = scanBase ? lines(tryGit('diff', '--name-status', '--no-renames', scanBase, AFTER) ?? '') : [];
-  const guardChanges = status.map(l => l.split('\t')).filter(([, f]) => GUARD_FILES.test(f ?? ''));
+  const guardChanges = scanBase ? guardChangesIn(scanBase, AFTER) : [];
   for (const [s, f] of guardChanges) {
     if (s === 'D') findings.push({ file: f, rule: 'repo guard file deleted (disables protection)' });
   }
+  const guardDeleted = guardChanges.filter(([s]) => s === 'D').map(([, f]) => f);
   const guardEdited = guardChanges.filter(([s]) => s !== 'D').map(([, f]) => f);
 
   if (!findings.length) {
@@ -732,7 +833,7 @@ function pushMode() {
     target = base;
   } else if (base ?? scanBase) {
     // Bounded to this push's own commits — never walks older history.
-    const hit = firstInfectedCommit(base ?? scanBase, AFTER);
+    const hit = firstInfectedCommit(base ?? scanBase, AFTER, guardDeleted);
     if (hit?.parent) target = hit.parent;
   }
   const dropped = target ? lines(git('rev-list', `${target}..${AFTER}`)) : [];
@@ -763,7 +864,7 @@ function sweepMode() {
     let activity = [];
     try {
       activity = JSON.parse(
-        run('gh', ['api', `repos/${REPO}/activity?ref=refs/heads/${branch}&per_page=50`])
+        run('gh', ['api', `repos/${REPO}/activity?ref=${encodeURIComponent(`refs/heads/${branch}`)}&per_page=50`])
       );
     } catch (err) {
       console.error(`could not read push log: ${err.stderr || err.message}`);

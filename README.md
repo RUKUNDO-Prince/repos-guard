@@ -2,7 +2,7 @@
 
 A hosted runner for the **repo guard**: it protects private repositories against the force-push supply-chain worm (PolinRider-style malware that rewrites the latest commit of a branch with an obfuscated payload and force-pushes it).
 
-Every 5 minutes, GitHub Actions in this public repository (free, unlimited minutes) sweeps **every branch of every protected repository** with [`guard/repo-guard.mjs`](guard/repo-guard.mjs). An infected branch is rolled back to its newest clean previous tip, and the details are reported in a grouped `repo-guard` issue inside that repository.
+On a schedule, GitHub Actions in this public repository (free, unlimited minutes) sweeps **every branch of every protected repository** with [`guard/repo-guard.mjs`](guard/repo-guard.mjs). An infected branch is rolled back to its newest clean previous tip, and the details are reported in a grouped `repo-guard` issue inside that repository.
 
 It runs here instead of in each repository so that it keeps working when a repository's own Actions is unavailable (billing, minutes, a deleted workflow).
 
@@ -24,7 +24,7 @@ Packed or whitespace-hidden code in build configs, extension-less payloads run f
 Run once by hand: **Actions → Repo guard sweep → Run workflow**. Locally (details printed): `GUARD_VERBOSE=1 GUARD_DRY_RUN=1 GUARD_REPOS='[...]' GH_TOKEN=... node runner/sweep.mjs`.
 
 ## Limits
-- GitHub runs 5-minute schedules on a best-effort basis; runs may start late under load.
+- The workflow asks for a run every 5 minutes, but GitHub schedules are best effort: runs 4.5 to 8 hours apart were measured in December 2026. For a dependable interval, start it from an external scheduler ([operations](context/5-operations.md#reliable-trigger)).
 - Detection and rollback happen *after* a push lands; nothing on GitHub's free plan can refuse a push to a private repository.
 
 ## Developing

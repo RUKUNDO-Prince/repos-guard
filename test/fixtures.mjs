@@ -1,9 +1,9 @@
 // Fixture tests for the repo guard. Builds a throwaway git repo, one commit per attack style, and checks
 // that every attack is flagged and every legitimate pattern is not. Never touches a real repository.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Usage: node test/fixtures.mjs [guard path] [work dir]  (defaults: guard/repo-guard.mjs, a fresh temp dir)
@@ -154,6 +154,143 @@ pushCase2('.gitignore newly re-includes .env', () => write('.gitignore', 'node_m
 pushCase2('.gitignore newly hides the guard', () => write('.gitignore', 'node_modules\n.env*\n.githooks/\n'), true);
 pushCase2('ordinary feature commit stays clean', () => write('src/feature.ts', 'export const f = () => 42;\n'), false);
 void pushCase;
+
+// ── Check helper for the sections below ──
+const check = (name, ok, detail = '') => {
+  if (!ok) fails++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '\n' + detail}`);
+};
+
+// ── Scanning gaps: each attack next to the nearest legitimate pattern ──
+const LOADER = `eval(atob("${B64.slice(0, 60)}"));\n`;
+const pad = (line, bytes) => (line + '\n').repeat(Math.ceil(bytes / (line.length + 1)));
+const fileCase = (name, apply, rule) => {
+  git('checkout', '-q', BASE);
+  git('checkout', '-q', '-B', 'gap');
+  apply();
+  commit(name);
+  const r = scanAll();
+  check(`[scan] ${name}`, rule ? r.code !== 0 && r.out.includes(rule) : r.code === 0, r.out);
+};
+fileCase('loader in a non-ASCII file name', () => write('src/café.ts', LOADER), 'eval/Function of decoded data');
+fileCase('fake font with a non-ASCII name', () => write('public/fonts/é.woff2', 'module.exports = 1;\n'), 'not the file type');
+fileCase('ordinary non-ASCII file name stays clean', () => write('src/café.ts', 'export const a = 1;\n'), null);
+fileCase('config padded past 2 MB', () => write('next.config.mjs', LOADER + pad('// padding', 2_100_000)), 'eval/Function of decoded data');
+fileCase('fake font padded past 2 MB', () => write('public/fonts/b.woff2', LOADER + pad('// padding', 2_100_000)), 'not the file type');
+fileCase('data file, compiled program and video over 2 MB stay clean', () => {
+  write('data/rows.json', JSON.stringify('\\u0041'.repeat(400_000)));
+  write('server', Buffer.alloc(2_100_000));
+  write('public/intro.mov', Buffer.concat([Buffer.from('\0\0\0\x08wide'), Buffer.alloc(2_100_000)]));
+}, null);
+fileCase('whitespace-only megabyte line does not stall the scan', () => write('src/ws.ts', ' '.repeat(2_000_000) + '\n' + '\n'.repeat(500_000)), null);
+fileCase('Python exec of base64', () => write('setup.py', 'import base64\nexec(base64.b64decode("cHJpbnQoMSk="))\n'), 'exec/eval of decoded data in Python');
+fileCase('ordinary Python stays clean', () => write('app/pb2.py', `import base64\ndata = base64.b64decode(x)\nexec(compile(source, name, "exec"))\nD = b'${'\\x0a'.repeat(40)}'\n`), null);
+fileCase('loader in a Vue component', () => write('src/A.vue', `<script>\n${LOADER}</script>\n`), 'eval/Function of decoded data');
+fileCase('ordinary Vue component stays clean', () => write('src/A.vue', '<template><p>hi</p></template>\n<script setup>\nconst a = 1;\n</script>\n'), null);
+
+// ── Guard deleted by an ordinary (not forced) push, with a clean commit before it ──
+{
+  git('checkout', '-q', BASE2);
+  git('checkout', '-q', '-B', 'del');
+  write('src/ok.ts', 'export const ok = 1;\n');
+  const good = commit('good work');
+  unlinkSync(join(REPO, '.github/guard/repo-guard.mjs'));
+  const after = commit('delete guard');
+  const r = sh('node', [GUARD], { EVENT_NAME: 'push', BRANCH: 'del', BEFORE: BASE2, AFTER: after, FORCED: 'false', REPO: 'x/y', GUARD_DRY_RUN: '1' });
+  check('[push] guard deleted without force: rolls back only the deleting commit', r.out.includes(`would roll del back to ${good.slice(0, 7)}`), r.out);
+}
+
+// ── Sweep mode: real rollbacks, but only on local bare remotes, with a fake `gh` ──
+const LAB = join(REPO, '..', 'lab');
+rmSync(LAB, { recursive: true, force: true });
+mkdirSync(join(LAB, 'bin'), { recursive: true });
+const STATE = join(LAB, 'gh.json');
+writeFileSync(join(LAB, 'bin', 'gh.mjs'), `
+import { readFileSync, writeFileSync } from 'node:fs';
+const a = process.argv.slice(2), s = JSON.parse(readFileSync(process.env.GH_STATE, 'utf8'));
+const opt = n => a[a.indexOf(n) + 1];
+if (a[0] === 'api') {
+  const ref = new URL('http://x/' + a[1]).searchParams.get('ref');
+  console.log(JSON.stringify(s.activity[ref] ?? []));
+} else if (a[0] === 'issue' && a[1] === 'list') console.log(JSON.stringify(s.issues));
+else if (a[0] === 'issue' && a[1] === 'view') console.log(JSON.stringify(s.issues[a[2] - 1]));
+else if (a[0] === 'issue' && a[1] === 'create') s.issues.push({ number: s.issues.length + 1, title: opt('--title'), body: opt('--body'), comments: [] });
+else if (a[0] === 'issue' && a[1] === 'comment') s.issues[a[2] - 1].comments.push({ body: opt('--body') });
+writeFileSync(process.env.GH_STATE, JSON.stringify(s));
+`);
+writeFileSync(join(LAB, 'bin', 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${join(LAB, 'bin', 'gh.mjs')}" "$@"\n`);
+chmodSync(join(LAB, 'bin', 'gh'), 0o755);
+const RUNNER = join(dirname(fileURLToPath(import.meta.url)), '..', 'runner', 'sweep.mjs');
+const identity = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+const state = () => JSON.parse(readFileSync(STATE, 'utf8'));
+let labs = 0;
+/** A bare remote whose [branch] was moved from commit [before] to [after]. */
+const lab = (branch, before, after, { log = true, refuseForce = false } = {}) => {
+  const slug = `o/r${++labs}`;
+  const remote = join(LAB, `${slug}.git`);
+  mkdirSync(remote, { recursive: true });
+  git('init', '-q', '--bare', remote);
+  for (const sha of [before, after]) git('push', '-qf', remote, `${sha}:refs/heads/${branch}`);
+  if (refuseForce) git('--git-dir', remote, 'config', 'receive.denyNonFastForwards', 'true');
+  const activity = log ? { [`refs/heads/${branch}`]: [{ before, after, actor: { login: 'dev' } }] } : {};
+  writeFileSync(STATE, JSON.stringify({ activity, issues: [] }));
+  const sweep = () =>
+    sh('node', [RUNNER], {
+      ...identity,
+      PATH: join(LAB, 'bin') + delimiter + process.env.PATH,
+      GH_STATE: STATE,
+      GUARD_DRY_RUN: '',
+      GUARD_VERBOSE: '1',
+      GUARD_REPOS: JSON.stringify([{ slug, defaultBranch: 'main' }]),
+      GUARD_REMOTE_TEMPLATE: `file://${LAB}/{slug}.git`,
+    });
+  return { sweep, tip: () => git('--git-dir', remote, 'rev-parse', `refs/heads/${branch}`), tree: () => git('--git-dir', remote, 'rev-parse', `refs/heads/${branch}^{tree}`) };
+};
+const from = (base, apply) => {
+  git('checkout', '-q', base);
+  git('checkout', '-q', '-B', 'lab');
+  apply();
+  return commit('lab');
+};
+if (existsSync(RUNNER)) {
+  const good = from(BASE, () => write('src/good.ts', 'export const g = 1;\n'));
+  const bad = from(BASE, () => write('eslint.config.mjs', LOADER));
+  {
+    const l = lab('feat#1', good, bad); // `#` must be encoded in the push-log query
+    const r = l.sweep();
+    check('[sweep] infected tip is rolled back to the previous clean tip', l.tip() === good && /1 rolled back, 0 NOT removed, 0 errors/.test(r.out), r.out);
+    check('[sweep] rollback is reported once, naming the pusher', state().issues.length === 1 && state().issues[0].title.endsWith('[malware:dev]'), JSON.stringify(state()));
+  }
+  {
+    const l = lab('main', good, bad, { refuseForce: true });
+    const r = l.sweep();
+    check('[sweep] refused force-push falls back to a clean tree on top', l.tip() !== bad && l.tree() === git('rev-parse', `${good}^{tree}`), r.out);
+  }
+  {
+    const l = lab('main', good, bad, { log: false });
+    const r = l.sweep();
+    l.sweep();
+    const [issue] = state().issues;
+    check('[sweep] no known clean tip: branch untouched, run is red', l.tip() === bad && r.code === 1 && /1 NOT removed/.test(r.out), r.out);
+    check('[sweep] an unresolved tip is reported once, not on every sweep', state().issues.length === 1 && issue.comments.length === 0, JSON.stringify(state()));
+  }
+  {
+    const legit = from(BASE, () => {
+      write('scripts/gen.js', 'console.log("gen");\n');
+      write('package.json', JSON.stringify({ ...pkg, scripts: { ...pkg.scripts, build: 'node scripts/gen.js && next build' } }, null, 2));
+    });
+    const l = lab('main', good, legit);
+    const r = l.sweep();
+    check('[sweep] ordinary "node scripts/gen.js && next build" stays clean', l.tip() === legit && r.code === 0, r.out);
+    const hijack = from(BASE, () => {
+      write('scripts/gen.js', LOADER);
+      write('package.json', JSON.stringify({ ...pkg, scripts: { ...pkg.scripts, build: 'node scripts/gen.js && next build' } }, null, 2));
+    });
+    const h = lab('main', good, hijack);
+    const r2 = h.sweep();
+    check('[sweep] the same script running a payload is rolled back', h.tip() === good, r2.out);
+  }
+}
 
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
 process.exitCode = fails ? 1 : 0;

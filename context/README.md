@@ -1,6 +1,6 @@
 # Repo guard — project context
 
-The **repo guard** protects GitHub repositories against force-push supply-chain worms: it detects malware injected into a branch and rolls the branch back to its last clean commit automatically. This repository (**repos-guard**, public) holds the canonical guard, the hosted runner that sweeps every protected repository every 5 minutes, the files installed into each protected repository, the tests and this context.
+The **repo guard** protects GitHub repositories against force-push supply-chain worms: it detects malware injected into a branch and rolls the branch back to its last clean commit automatically. This repository (**repos-guard**, public) holds the canonical guard, the hosted runner that sweeps every protected repository on a schedule, the files installed into each protected repository, the tests and this context.
 
 > **Public repository.** No protected-repository names, organisations, attacker accounts, tokens or findings are written here. Those live in the encrypted Actions secrets and in the gitignored `CONTEXT.local.md` at the repository root.
 
@@ -9,7 +9,7 @@ The **repo guard** protects GitHub repositories against force-push supply-chain 
 |---|---|
 | `guard/repo-guard.mjs` | The guard: one dependency-free Node ESM file, canonical copy |
 | `runner/sweep.mjs` | Hosted runner: sweeps every repository listed in `GUARD_REPOS` |
-| `.github/workflows/sweep.yml` | Hosted sweep schedule (every 5 minutes) and keepalive |
+| `.github/workflows/sweep.yml` | Hosted sweep schedule (5-minute cron, best effort) and keepalive |
 | `templates/` | Files installed into each protected repository: in-repo workflow and pre-commit hook |
 | `test/fixtures.mjs` | Fixture suite: every attack style and every legitimate pattern that must stay clean |
 | `context/` | This context folder |

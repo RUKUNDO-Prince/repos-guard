@@ -1,7 +1,9 @@
 name: Repo guard sweep
 
 # Protects private repositories from the force-push supply-chain worm by
-# sweeping every branch every 5 minutes with guard/repo-guard.mjs.
+# sweeping every branch with guard/repo-guard.mjs. The cron below asks for every
+# 5 minutes, but GitHub may start it hours late: an external scheduler calling
+# workflow_dispatch gives a dependable interval (context/5-operations.md).
 # Runs here because Actions minutes are free and unlimited for public repos.
 #
 # Security notes for this PUBLIC repository:
@@ -27,9 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
 

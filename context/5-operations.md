@@ -5,7 +5,7 @@
 |---|---|---|---|---|
 | Pre-commit hook | Developer machine | Before the commit exists | Hook enabled per clone (`git config core.hooksPath .githooks`); bypassable with `--no-verify` | Stops clean machines from committing a payload they pulled |
 | In-repo workflow | Protected repository's GitHub Actions | Seconds after a push; sweep every 3 hours (`17 */3 * * *`) | That organisation's Actions billing and minutes | Fastest rollback |
-| Hosted sweep | This public repository's Actions (free, unlimited) | Up to about 5 minutes; GitHub may start scheduled runs late under load | `GUARD_TOKEN` valid; repository listed in `GUARD_REPOS` | Blocked billing, deleted workflows, missed pushes |
+| Hosted sweep | This public repository's Actions (free, unlimited) | The interval of the external trigger; hours on GitHub's own schedule ([below](#reliable-trigger)) | `GUARD_TOKEN` valid; repository listed in `GUARD_REPOS` | Blocked billing, deleted workflows, missed pushes |
 
 The protected repositories, their default branches and which layers each has are listed in `../CONTEXT.local.md` (gitignored).
 
@@ -21,6 +21,13 @@ The protected repositories, their default branches and which layers each has are
 - `runner/sweep.mjs` creates one temporary bare mirror per repository, fetches all branch tips with `--depth=1`, runs the guard with `EVENT_NAME=schedule`, deletes the mirror, and prints only `repo N/M: X branches checked, Y flagged` plus a summary (D09). The run fails (red) when malware could not be removed or a repository could not be checked.
 - Keepalive: GitHub pauses scheduled workflows in public repositories after 60 days without activity; the workflow makes an empty commit when the last commit is older than 45 days.
 - `GUARD_REMOTE_TEMPLATE` (for example `file:///tmp/remotes/{slug}.git`) points the runner at local test remotes; `GUARD_VERBOSE=1` prints details locally and must never be set in the workflow.
+
+## Reliable trigger
+The `*/5` cron is only a request. GitHub starts scheduled runs late: 4.5 to 8 hours apart was measured on 29-31 December 2026, while a repository whose own Actions is blocked has no other server-side protection. `workflow_dispatch` runs are not subject to that delay, so an external scheduler should start the sweep:
+
+1. Create a fine-grained token limited to **this repository only**, with **Actions: read and write** and nothing else. It can start the sweep but cannot read a protected repository. Never reuse `GUARD_TOKEN`.
+2. In any hosted cron service (not the owner's laptop, D14), every 5 minutes send `POST https://api.github.com/repos/RUKUNDO-Prince/repos-guard/actions/workflows/sweep.yml/dispatches` with headers `Authorization: Bearer <token>` and `Accept: application/vnd.github+json`, and body `{"ref":"main"}`. Any 2xx answer is success.
+3. Check with `gh run list -R RUKUNDO-Prince/repos-guard --event workflow_dispatch`. Keep the cron as a backstop; `concurrency` prevents overlap.
 
 ## Secrets (this repository)
 | Secret | Value |

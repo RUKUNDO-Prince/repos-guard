@@ -27,7 +27,7 @@ In scope:
 
 Out of scope:
 - Account and access management: the owner handles collaborator access, revocations and credential rotation.
-- Blocking a push before it lands. GitHub's free plan cannot refuse pushes to private repositories, because branch protection and pre-receive hooks need paid plans. The guard limits exposure to seconds (in-repo workflow) or about 5 minutes (hosted sweep).
+- Blocking a push before it lands. GitHub's free plan cannot refuse pushes to private repositories, because branch protection and pre-receive hooks need paid plans. The guard limits exposure to seconds (in-repo workflow) or to the next hosted sweep (minutes with a reliable trigger, hours on GitHub's own schedule; see [5-operations.md](5-operations.md#reliable-trigger)).
 - Cleaning infected developer machines.
 
 ## Terminology
