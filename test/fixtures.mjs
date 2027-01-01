@@ -212,9 +212,12 @@ const opt = n => a[a.indexOf(n) + 1];
 if (a[0] === 'api') {
   const ref = new URL('http://x/' + a[1]).searchParams.get('ref');
   console.log(JSON.stringify(s.activity[ref] ?? []));
-} else if (a[0] === 'issue' && a[1] === 'list') console.log(JSON.stringify(s.issues));
+} else if (a[0] === 'issue' && a[1] === 'list') console.log(JSON.stringify(s.listLag ? [] : s.issues)); // listLag: GitHub's list not caught up yet
 else if (a[0] === 'issue' && a[1] === 'view') console.log(JSON.stringify(s.issues[a[2] - 1]));
-else if (a[0] === 'issue' && a[1] === 'create') s.issues.push({ number: s.issues.length + 1, title: opt('--title'), body: opt('--body'), comments: [] });
+else if (a[0] === 'issue' && a[1] === 'create') {
+  s.issues.push({ number: s.issues.length + 1, title: opt('--title'), body: opt('--body'), comments: [] });
+  console.log('https://github.com/' + opt('--repo') + '/issues/' + s.issues.length);
+}
 else if (a[0] === 'issue' && a[1] === 'comment') s.issues[a[2] - 1].comments.push({ body: opt('--body') });
 writeFileSync(process.env.GH_STATE, JSON.stringify(s));
 `);
@@ -289,6 +292,21 @@ if (existsSync(RUNNER)) {
     const h = lab('main', good, hijack);
     const r2 = h.sweep();
     check('[sweep] the same script running a payload is rolled back', h.tip() === good, r2.out);
+  }
+  {
+    // Two branches infected by the same pusher, found in one sweep, while GitHub's issue list lags:
+    // both must land in one incident issue (seen live: two issues opened 4 seconds apart).
+    const l = lab('dev', good, bad);
+    const remote = join(LAB, `o/r${labs}.git`);
+    for (const sha of [good, bad]) git('push', '-qf', remote, `${sha}:refs/heads/feature`);
+    const s = state();
+    s.activity['refs/heads/feature'] = [{ before: good, after: bad, actor: { login: 'dev' } }];
+    s.listLag = true;
+    writeFileSync(STATE, JSON.stringify(s));
+    const r = l.sweep();
+    const st = state();
+    check('[sweep] two infected branches, same pusher, lagging issue list: one incident issue with a comment',
+      /2 rolled back/.test(r.out) && st.issues.length === 1 && st.issues[0].comments.length === 1, JSON.stringify(st.issues.map(i => [i.title, i.comments.length])) + '\n' + r.out);
   }
 }
 

@@ -687,6 +687,11 @@ function restore(branch, target, currentTip, reason) {
  * If one earlier entry of that issue contains every string in [sameAs], the event
  * is already reported and nothing is added.
  */
+// Incident issues opened by this process, by group tag. GitHub's issue list can lag a few seconds
+// behind a new issue, so a second finding in the same run (another branch, same pusher) must not
+// depend on the list to find the issue it just opened.
+const openedThisRun = new Map();
+
 function openIssue(title, body, group, sameAs = null) {
   const tag = group ? ` [${group}]` : '';
   if (DRY) {
@@ -701,8 +706,11 @@ function openIssue(title, body, group, sameAs = null) {
   }
   if (group) {
     try {
-      const open = JSON.parse(gh(['issue', 'list', '--state', 'open', '--label', 'repo-guard', '--limit', '100', '--json', 'number,title']));
-      const hit = open.find(i => i.title.endsWith(tag));
+      let hit = openedThisRun.has(tag) ? { number: openedThisRun.get(tag) } : null;
+      if (!hit) {
+        const open = JSON.parse(gh(['issue', 'list', '--state', 'open', '--label', 'repo-guard', '--limit', '100', '--json', 'number,title']));
+        hit = open.find(i => i.title.endsWith(tag));
+      }
       if (hit) {
         if (sameAs) {
           const seen = JSON.parse(gh(['issue', 'view', String(hit.number), '--json', 'body,comments']));
@@ -718,15 +726,18 @@ function openIssue(title, body, group, sameAs = null) {
       console.error(`could not look up open incident: ${err.stderr || err.message}`);
     }
   }
+  let url = null;
   try {
-    gh(['issue', 'create', '--title', title + tag, '--body', body, '--label', 'repo-guard']);
+    url = gh(['issue', 'create', '--title', title + tag, '--body', body, '--label', 'repo-guard']);
   } catch {
     try {
-      gh(['issue', 'create', '--title', title + tag, '--body', body]);
+      url = gh(['issue', 'create', '--title', title + tag, '--body', body]);
     } catch (err) {
       console.error(`could not open issue: ${err.stderr || err.message}`);
     }
   }
+  const number = String(url ?? '').match(/\/issues\/(\d+)/)?.[1];
+  if (group && number) openedThisRun.set(tag, Number(number));
 }
 
 // File names are attacker-controlled: keep them on one line and inside the code span.

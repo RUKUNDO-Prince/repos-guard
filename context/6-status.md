@@ -13,6 +13,7 @@ Last updated: 31 December 2026. This file records what is **verified**, not what
 ## Test results
 | Suite | Result |
 |---|---|
+| `node test/fixtures.mjs` (2027-01-01) | **47 / 47 pass**, including a new case: two branches infected by the same pusher in one sweep while GitHub's issue list lags give one incident issue (fails on the previous code) |
 | `node test/fixtures.mjs` (2026-12-31, v2.1) | **46 / 46 pass**: the 27 v2 cases, plus scanning gaps, unforced guard deletion, and sweeps through the hosted runner against local bare remotes (rollback, refused force-push, no clean tip, report-once, ordinary build script) |
 | Real-repository regression (2026-12-31, v2.1) | v2 and v2.1 compared in sweep mode on scratch mirrors of 28 local clones: identical findings. Two of the clones were scanned at HEAD only |
 | `node test/fixtures.mjs` (2026-12-31, v2) | **27 / 27 pass**: clean baseline of legitimate patterns; every attack style in `--all` mode; push-mode dry runs for packed line added to existing source, guard deletion, git-URL dependency, `.gitignore` newly re-including `.env`, `.gitignore` newly hiding the guard, and an ordinary feature commit staying clean |
@@ -40,6 +41,7 @@ Last updated: 31 December 2026. This file records what is **verified**, not what
 ## Change log
 | Date | Change |
 |---|---|
+| 2027-01-01 | Incident grouping fix: an issue opened earlier in the same run is reused by its number instead of looked up in GitHub's issue list, which lags a few seconds (two issues per incident were seen in two repositories on 2026-12-30); old `Malware scan` workflows disabled where Actions billing is blocked; old guard issues closed |
 | 2026-12-31 | Hosted sweep self-chains: 5-minute sweeps inside each run, next run dispatched with `GITHUB_TOKEN`, single-chain check, `SWEEP_CHAIN=off` stop switch (D16); outside scheduler no longer needed |
 | 2026-12-31 | v2.1: sweep no longer flags ordinary `node x.js && …` scripts; non-ASCII names, code over 2 MB, Python, Vue, Svelte and Astro scanned; unforced guard deletion rolled back; unresolved tips reported once; branch names encoded in the push-log query; neutral header; actions moved to v5 and pinned by SHA; sweep fallback documentation corrected |
 | 2026-12-31 | Context folder written; fixture suite recovered into `test/`, `.gitignore` cases moved to push mode (27/27); per-repo files added under `templates/`; in-repo workflow disabled where Actions billing is blocked (D13) |
